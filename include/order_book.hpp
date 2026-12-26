@@ -1,6 +1,6 @@
 #pragma once
 #include "types.hpp"
-#include <list>
+#include "order_pool.hpp"
 #include <map>
 #include <functional>
 #include <unordered_map>
@@ -18,17 +18,19 @@ class OrderBook {
         std::vector<Trade> modify_order(OrderId id, Price new_price, Quantity new_qty);
         void print_book() const;
     private:
-        using OrderList = std::list<Order>;
+        using OrderList = PriceLevel;
+
         using AskBook = std::map<Price, OrderList>; 
         using BidBook = std::map<Price, OrderList, std::greater<Price>>;
 
-        struct OrderLocation {
-            Side side;
-            Price price;
-            OrderList::iterator location; 
-        };
-
-        std::unordered_map<OrderId, OrderLocation> order_lookup_;
+        // struct OrderLocation {
+        //     Side side;
+        //     Price price;
+        //     OrderList::iterator location; 
+        // };
+        
+        OrderPool pool_;
+        std::unordered_map<OrderId, OrderNode*> order_lookup_;
 
         AskBook askbook_;
         BidBook bidbook_;
