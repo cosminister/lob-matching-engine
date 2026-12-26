@@ -3,7 +3,6 @@
 #include "types.hpp"
 #include <iostream>
 #include <algorithm>
-#include <iterator>
 #include <vector>
 
 std::vector<Trade> OrderBook::add_order(Order order) {
@@ -15,12 +14,11 @@ std::vector<Trade> OrderBook::add_order(Order order) {
 void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-heap allocation version
     out_trades.clear();
     if (order.side == Side::Buy) { 
-        while (order.quantity > 0 && !askbook_.empty()) {
-            auto best_ask = askbook_.begin();
-            if (order.type == OrderType::Limit && order.price < best_ask->first) {
+        while (order.quantity > 0 && best_ask_ <= max_price_) {
+            if (order.type == OrderType::Limit && order.price < best_ask_) {
                 break; // No match
             }
-            auto& ask_orders = best_ask->second;
+            PriceLevel& ask_orders = askbook_[best_ask_];
             OrderNode* ask_order = ask_orders.head;
             Quantity traded_qty = std::min(order.quantity, ask_order->order.quantity);
             out_trades.emplace_back(Trade {
@@ -34,10 +32,12 @@ void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-
             ask_order->order.quantity -= traded_qty;
             if (ask_order->order.quantity == 0) {
                 ask_orders.remove(ask_order);
-                order_lookup_.erase(ask_order->order.id);
+                order_lookup_[ask_order->order.id] = nullptr;
                 pool_.deallocate(ask_order);
                 if (ask_orders.empty()) {
-                    askbook_.erase(best_ask);
+                     while (best_ask_ <= max_price_ && askbook_[best_ask_].empty()) {
+                      ++best_ask_;
+                    }
                 }
             }
            
@@ -47,16 +47,18 @@ void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-
             OrderNode* node = pool_.allocate();
             node->order = order;
             orders.push_back(node);
+            if (order.price > best_bid_) {
+                best_bid_ = order.price;
+            }
             order_lookup_[order.id] = node;
 
         }
     } else {
-        while (order.quantity > 0 && !bidbook_.empty()) {
-            auto best_bid = bidbook_.begin();
-            if (order.type == OrderType::Limit && order.price > best_bid->first) {
+        while (order.quantity > 0 && best_bid_ > 0) {
+            if (order.type == OrderType::Limit && order.price > best_bid_) {
                 break; // No match
             }
-            auto& bid_orders = best_bid->second;
+            PriceLevel& bid_orders = bidbook_[best_bid_];
             OrderNode* bid_order = bid_orders.head;
             Quantity traded_qty = std::min(order.quantity, bid_order->order.quantity);
             out_trades.emplace_back(Trade {
@@ -70,10 +72,12 @@ void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-
             bid_order->order.quantity -= traded_qty;
             if (bid_order->order.quantity == 0) {
                 bid_orders.remove(bid_order);
-                order_lookup_.erase(bid_order->order.id);
+                order_lookup_[bid_order->order.id] = nullptr;
                 pool_.deallocate(bid_order);
                 if (bid_orders.empty()) {
-                    bidbook_.erase(best_bid);
+                    while (best_bid_ > 0 && bidbook_[best_bid_].empty()) {
+                      --best_bid_;
+                    }
                 }
             }
         }
@@ -82,26 +86,42 @@ void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-
             OrderNode* node = pool_.allocate();
             node->order = order;
             orders.push_back(node);
+            if (order.price < best_ask_) {
+                best_ask_ = order.price;
+            }
             order_lookup_[order.id] = node;
         }
     }
 }
 
 bool OrderBook::cancel_order(OrderId id) {
-    auto it = order_lookup_.find(id);
-    if (it == order_lookup_.end()) return false;
-    OrderNode* node = it->second;
+
+
+    if (id >= order_lookup_.size() || order_lookup_[id] == nullptr) return false;
+
+    OrderNode *node = order_lookup_[id];
     if (node->order.side == Side::Buy) {
-    auto book_it = bidbook_.find(node->order.price);
-    book_it->second.remove(node);
-    if (book_it->second.empty()) bidbook_.erase(book_it);
+        
+        PriceLevel &book = bidbook_[node->order.price];
+        book.remove(node);
+        if (book.empty() && node->order.price == best_bid_) {
+            while (best_bid_ > 0 && bidbook_[best_bid_].empty()) {
+                --best_bid_;
+            }
+        }
+
     } else {
-        auto book_it = askbook_.find(node->order.price);
-        book_it->second.remove(node);
-        if (book_it->second.empty()) askbook_.erase(book_it);
+        PriceLevel &book = askbook_[node->order.price];
+        book.remove(node);
+        if (book.empty() && node->order.price == best_ask_) {
+            while (best_ask_ <= max_price_ && askbook_[best_ask_].empty()) {
+                ++best_ask_;
+            }
+        }
     }
 
-    order_lookup_.erase(it);
+
+    order_lookup_[id] = nullptr;
     pool_.deallocate(node);
     return true; 
 }
@@ -110,17 +130,16 @@ std::vector<Trade> OrderBook::modify_order(OrderId id,  Price new_price, Quantit
     std::vector<Trade> trades;
     modify_order(id, new_price, new_qty, trades);
     return trades;
-      
 }
 
 void OrderBook::modify_order(OrderId id, Price new_price, Quantity new_qty, std::vector<Trade>& out_trades) {
     out_trades.clear();
-    auto it = order_lookup_.find(id);
-    if (it == order_lookup_.end()) return;
+    if (id >= order_lookup_.size() || order_lookup_[id] == nullptr) return;
+    OrderNode* node = order_lookup_[id];
+
     if (new_qty == 0) {
         cancel_order(id); return;
     }
-    OrderNode* node = it->second;
     Price old_price = node->order.price;
     Quantity old_qty = node->order.quantity;
     if (new_price == old_price && new_qty <= old_qty) {
@@ -136,23 +155,25 @@ void OrderBook::modify_order(OrderId id, Price new_price, Quantity new_qty, std:
 
 void OrderBook::print_book() const {
     std::cout << "=== ORDER BOOK === \n[ASKS]\n";
-    for (auto it = askbook_.rbegin(); it != askbook_.rend(); ++it) {
+    for (Price p = max_price_; p >= best_ask_; --p) {
+        if (askbook_[p].empty()) continue;
         Quantity total = 0;
         size_t count = 0;
-        for (OrderNode* curr = it->second.head; curr != nullptr; curr = curr->next) {
+        for (OrderNode* curr = askbook_[p].head; curr != nullptr; curr = curr->next) {
             total += curr->order.quantity;
             ++count;
         }
-        std::cout << it->first << " | qty: " << total << " (" << count << " orders)\n";
+        std::cout << p << " | qty: " << total << " (" << count << " orders)\n";
     }
     std::cout << "[BIDS]\n";
-    for (const auto& [price, orders] : bidbook_) {
+    for (Price p = best_bid_; p > 0; --p) {
+        if (bidbook_[p].empty()) continue;
         Quantity total = 0;
         size_t count = 0;
-        for (OrderNode* curr = orders.head; curr != nullptr; curr = curr->next) {
+        for (OrderNode* curr = bidbook_[p].head; curr != nullptr; curr = curr->next) {
             total += curr->order.quantity;
             ++count;
         }
-        std::cout << price << " | qty: " << total << " (" << count << " orders)\n";
+        std::cout << p << " | qty: " << total << " (" << count << " orders)\n";
     }
 }
