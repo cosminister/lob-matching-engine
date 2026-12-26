@@ -3,10 +3,16 @@
 #include <iostream>
 #include <algorithm>
 #include <iterator>
+#include <vector>
 
 std::vector<Trade> OrderBook::add_order(Order order) {
     std::vector<Trade> trades;
-    
+    add_order(order, trades);
+    return trades;
+}
+
+void OrderBook::add_order(Order order, std::vector<Trade>& out_trades) { //Zero-heap allocation version
+    out_trades.clear();
     if (order.side == Side::Buy) { 
         while (order.quantity > 0 && !askbook_.empty()) {
             auto best_ask = askbook_.begin();
@@ -16,7 +22,7 @@ std::vector<Trade> OrderBook::add_order(Order order) {
             auto& ask_orders = best_ask->second;
             auto& ask_order = ask_orders.front();
             Quantity traded_qty = std::min(order.quantity, ask_order.quantity);
-            trades.push_back(Trade {
+            out_trades.emplace_back(Trade {
                 order.id,
                 ask_order.id,
                 ask_order.price,
@@ -48,7 +54,7 @@ std::vector<Trade> OrderBook::add_order(Order order) {
             auto& bid_orders = best_bid->second;
             auto& bid_order = bid_orders.front();
             Quantity traded_qty = std::min(order.quantity, bid_order.quantity);
-            trades.push_back(Trade {
+            out_trades.emplace_back(Trade {
                 bid_order.id,
                 order.id,
                 bid_order.price,
@@ -72,7 +78,6 @@ std::vector<Trade> OrderBook::add_order(Order order) {
             order_lookup_.try_emplace(order.id, order.side, order.price, std::prev(orders.end()));
         }
     }
-    return trades;
 }
 
 bool OrderBook::cancel_order(OrderId id) {
@@ -93,24 +98,31 @@ bool OrderBook::cancel_order(OrderId id) {
 }
 
 std::vector<Trade> OrderBook::modify_order(OrderId id,  Price new_price, Quantity new_qty) {
+    std::vector<Trade> trades;
+    modify_order(id, new_price, new_qty, trades);
+    return trades;
+      
+}
+
+void OrderBook::modify_order(OrderId id, Price new_price, Quantity new_qty, std::vector<Trade>& out_trades) {
+    out_trades.clear();
     auto it = order_lookup_.find(id);
-    if (it == order_lookup_.end()) return {};
+    if (it == order_lookup_.end()) return;
     if (new_qty == 0) {
-        cancel_order(id); return {};
+        cancel_order(id); return;
     }
     const auto& orderloc = it->second;
     Price old_price = orderloc.price;
     Quantity old_qty = orderloc.location->quantity;
     if (new_price == old_price && new_qty <= old_qty) {
         orderloc.location->quantity = new_qty;
-        return {};
+        return;
     } 
     Order modified = *(orderloc.location);
     cancel_order(id);
     modified.price = new_price;
     modified.quantity = new_qty;
-    return add_order(modified);
-      
+    add_order(modified, out_trades); 
 }
 
 void OrderBook::print_book() const {

@@ -64,13 +64,15 @@ std::vector<Command> generate_workload(size_t count, uint32_t seed = 1105) {
     return workload;  
 }
 
-inline void execute_command(OrderBook& book, const Command& command, size_t& total_trades, size_t& cancelled) {
+inline void execute_command(OrderBook& book, const Command& command, size_t& total_trades, size_t& cancelled, std::vector<Trade> trades_buffer) {
     if (command.type == CmdType::AddLimit || command.type == CmdType::AddMarket) {
-        total_trades += book.add_order(command.order).size();
+        book.add_order(command.order, trades_buffer);
+        total_trades += trades_buffer.size();
     } else if (command.type == CmdType::Cancel) {
         if (book.cancel_order(command.target_id)) cancelled++;
     } else if (command.type == CmdType::Modify) {
-        total_trades += book.modify_order(command.target_id, command.new_price, command.new_qty).size();
+        book.modify_order(command.target_id, command.new_price, command.new_qty, trades_buffer); 
+        total_trades += trades_buffer.size();
     }
 }
 
@@ -84,9 +86,12 @@ int main() {
     size_t cancelled;
     total_trades = 0;
     cancelled = 0; 
+
+    std::vector<Trade> trades_buffer;
+    trades_buffer.reserve(1024);
     //Warm up
     for (size_t i = 0; i < warmup_ops; i++) {
-        execute_command(orderbook, workload[i], total_trades, cancelled);
+        execute_command(orderbook, workload[i], total_trades, cancelled, trades_buffer);
     }
 
     std::vector<int64_t> latencies;
@@ -99,7 +104,7 @@ int main() {
     
     for (size_t i = warmup_ops; i < warmup_ops + bench_ops; i++) {
         auto t0 = std::chrono::steady_clock::now();
-        execute_command(orderbook, workload[i], total_trades, cancelled);
+        execute_command(orderbook, workload[i], total_trades, cancelled, trades_buffer);
         auto t1 = std::chrono::steady_clock::now();
         latencies.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     }
@@ -120,10 +125,6 @@ int main() {
     << "Total trades : " << total_trades << "\n" 
     << "Cancelled : " << cancelled << "\n";
 
-
-
-
-    
 }
 
 

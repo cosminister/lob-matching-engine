@@ -10,6 +10,9 @@
 
 class OrderBook {
     public:
+        void add_order(Order order, std::vector<Trade>& out_trades);
+        void modify_order(OrderId id, Price new_price, Quantity new_qty, std::vector<Trade>& out_trades);
+
         std::vector<Trade> add_order(Order order);
         bool cancel_order(OrderId id);
         std::vector<Trade> modify_order(OrderId id, Price new_price, Quantity new_qty);
